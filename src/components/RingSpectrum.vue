@@ -33,28 +33,30 @@ const currentBarHeights = ref<number[]>([])
 const computedSize = computed(() => props.size)
 
 const BAR_COUNT = 128
-const SMOOTHING_FACTOR = 0.12
+const SMOOTHING_FACTOR = 0.15
 
 const initValues = () => {
   currentBarHeights.value = new Array(BAR_COUNT).fill(0)
 }
 
-const logMap = (value: number, start1: number, stop1: number, start2: number, stop2: number): number => {
-  const minVal = 0.0001
-  const logMin = Math.log(minVal)
-  const logMax = Math.log(stop1 - start1 + minVal)
-  const logValue = Math.log(Math.max(value - start1, 0) + minVal)
-  const scale = (logValue - logMin) / (logMax - logMin)
-  return start2 + scale * (stop2 - start2)
-}
-
-const logFrequencyIndex = (barIndex: number, totalBars: number, binCount: number): number => {
-  const logScale = logMap(barIndex, 0, totalBars, 0, binCount - 1)
-  return Math.floor(logScale)
+const getFrequencyBins = (barIndex: number, totalBars: number, binCount: number): { start: number, end: number } => {
+  const startRatio = Math.log(barIndex + 1) / Math.log(totalBars + 1)
+  const endRatio = Math.log(barIndex + 2) / Math.log(totalBars + 1)
+  
+  const start = Math.floor(startRatio * binCount)
+  const end = Math.floor(endRatio * binCount)
+  
+  return { 
+    start: Math.max(0, start), 
+    end: Math.min(end, binCount) 
+  }
 }
 
 const getAverageFrequency = (dataArray: Uint8Array, startIndex: number, endIndex: number): number => {
-  if (startIndex >= endIndex) return dataArray[Math.min(startIndex, dataArray.length - 1)] || 0
+  if (startIndex >= endIndex) {
+    const idx = Math.min(startIndex, dataArray.length - 1)
+    return dataArray[idx] || 0
+  }
   
   let sum = 0
   let count = 0
@@ -97,13 +99,15 @@ const draw = () => {
   const centerY = canvas.height / 2
   const radius = Math.min(centerX, centerY) * 0.6
   const innerRadius = radius * 0.6
+  const maxBarHeight = (radius - innerRadius) * 1.8
 
   for (let i = 0; i < BAR_COUNT; i++) {
-    const startIndex = logFrequencyIndex(i, BAR_COUNT, bufferLength)
-    const endIndex = logFrequencyIndex(i + 1, BAR_COUNT, bufferLength)
+    const bins = getFrequencyBins(i, BAR_COUNT, bufferLength)
+    const value = getAverageFrequency(dataArray, bins.start, bins.end)
     
-    const value = getAverageFrequency(dataArray, startIndex, endIndex)
-    const targetBarHeight = (value / 255) * (radius - innerRadius) * 1.5
+    const normalizedValue = value / 255
+    const boostedValue = Math.pow(normalizedValue, 0.7)
+    const targetBarHeight = boostedValue * maxBarHeight
 
     if (currentBarHeights.value.length > i) {
       currentBarHeights.value[i] = lerp(

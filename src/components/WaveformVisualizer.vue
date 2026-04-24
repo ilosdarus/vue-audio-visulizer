@@ -33,23 +33,28 @@ const smoothedData = ref<Float32Array | null>(null)
 const computedWidth = computed(() => props.width)
 const computedHeight = computed(() => props.height)
 
-const SMOOTHING_FACTOR = 0.15
+const SMOOTHING_FACTOR = 0.2
 const DISPLAY_POINTS = 256
+const AMPLITUDE_GAIN = 1.5
 
 const initSmoothedData = () => {
-  smoothedData.value = new Float32Array(DISPLAY_POINTS).fill(128)
+  smoothedData.value = new Float3Array(DISPLAY_POINTS).fill(0)
 }
 
 const getAverageValue = (dataArray: Uint8Array, startIndex: number, endIndex: number): number => {
-  if (startIndex >= endIndex) return dataArray[Math.min(startIndex, dataArray.length - 1)] || 128
+  if (startIndex >= endIndex) {
+    const idx = Math.min(startIndex, dataArray.length - 1)
+    const value = dataArray[idx]
+    return (value - 128) / 128
+  }
   
   let sum = 0
   let count = 0
   for (let i = startIndex; i < endIndex && i < dataArray.length; i++) {
-    sum += dataArray[i]
+    sum += (dataArray[i] - 128) / 128
     count++
   }
-  return count > 0 ? sum / count : 128
+  return count > 0 ? sum / count : 0
 }
 
 const lerp = (current: number, target: number, t: number): number => {
@@ -81,6 +86,7 @@ const draw = () => {
   ctx.fillRect(0, 0, canvas.width, canvas.height)
 
   const step = bufferLength / DISPLAY_POINTS
+  const centerY = canvas.height / 2
 
   ctx.lineWidth = 3
   ctx.strokeStyle = props.color
@@ -101,8 +107,8 @@ const draw = () => {
       smoothedData.value[i] = lerp(smoothedData.value[i], targetValue, SMOOTHING_FACTOR)
     }
 
-    const v = (smoothedData.value?.[i] || 128) / 128.0
-    const y = v * canvas.height / 2
+    const value = (smoothedData.value?.[i] || 0) * AMPLITUDE_GAIN
+    const y = centerY + value * centerY * 0.9
 
     if (i === 0) {
       ctx.moveTo(x, y)
@@ -113,7 +119,15 @@ const draw = () => {
     x += sliceWidth
   }
 
-  ctx.lineTo(canvas.width, canvas.height / 2)
+  ctx.lineTo(canvas.width, centerY)
+  ctx.stroke()
+
+  ctx.shadowBlur = 0
+  ctx.strokeStyle = props.color + '30'
+  ctx.lineWidth = 1
+  ctx.beginPath()
+  ctx.moveTo(0, centerY)
+  ctx.lineTo(canvas.width, centerY)
   ctx.stroke()
 
   animationFrameId.value = requestAnimationFrame(draw)
