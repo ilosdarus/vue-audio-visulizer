@@ -39,7 +39,7 @@ const currentBarHeights = ref<number[]>([])
 const computedWidth = computed(() => props.width)
 const computedHeight = computed(() => props.height)
 
-const SMOOTHING_FACTOR = 0.12
+const SMOOTHING_FACTOR = 0.15
 
 const initValues = () => {
   peakValues.value = new Array(props.barCount).fill(0)
@@ -47,22 +47,27 @@ const initValues = () => {
   currentBarHeights.value = new Array(props.barCount).fill(0)
 }
 
-const logMap = (value: number, start1: number, stop1: number, start2: number, stop2: number): number => {
-  const minVal = 0.0001
-  const logMin = Math.log(minVal)
-  const logMax = Math.log(stop1 - start1 + minVal)
-  const logValue = Math.log(Math.max(value - start1, 0) + minVal)
-  const scale = (logValue - logMin) / (logMax - logMin)
-  return start2 + scale * (stop2 - start2)
-}
-
-const logFrequencyIndex = (barIndex: number, totalBars: number, binCount: number): number => {
-  const logScale = logMap(barIndex, 0, totalBars, 0, binCount - 1)
-  return Math.floor(logScale)
+const getFrequencyBins = (barIndex: number, totalBars: number, binCount: number): { start: number, end: number } => {
+  const logMin = Math.log(1)
+  const logMax = Math.log(binCount)
+  
+  const startRatio = Math.log(barIndex + 1) / Math.log(totalBars + 1)
+  const endRatio = Math.log(barIndex + 2) / Math.log(totalBars + 1)
+  
+  const start = Math.floor(startRatio * binCount)
+  const end = Math.floor(endRatio * binCount)
+  
+  return { 
+    start: Math.max(0, start), 
+    end: Math.min(end, binCount) 
+  }
 }
 
 const getAverageFrequency = (dataArray: Uint8Array, startIndex: number, endIndex: number): number => {
-  if (startIndex >= endIndex) return dataArray[Math.min(startIndex, dataArray.length - 1)] || 0
+  if (startIndex >= endIndex) {
+    const idx = Math.min(startIndex, dataArray.length - 1)
+    return dataArray[idx] || 0
+  }
   
   let sum = 0
   let count = 0
@@ -101,7 +106,7 @@ const draw = () => {
   ctx.fillStyle = props.backgroundColor
   ctx.fillRect(0, 0, canvas.width, canvas.height)
 
-  const barWidth = (canvas.width / props.barCount) * 2.5
+  const barWidth = (canvas.width / props.barCount) * 0.85
   let x = 0
 
   const gravity = 1.5
@@ -109,11 +114,12 @@ const draw = () => {
   const peakThreshold = 0.5
 
   for (let i = 0; i < props.barCount; i++) {
-    const startIndex = logFrequencyIndex(i, props.barCount, bufferLength)
-    const endIndex = logFrequencyIndex(i + 1, props.barCount, bufferLength)
+    const bins = getFrequencyBins(i, props.barCount, bufferLength)
+    const value = getAverageFrequency(dataArray, bins.start, bins.end)
     
-    const value = getAverageFrequency(dataArray, startIndex, endIndex)
-    const targetBarHeight = (value / 255) * canvas.height * 0.85
+    const normalizedValue = value / 255
+    const boostedValue = Math.pow(normalizedValue, 0.7)
+    const targetBarHeight = boostedValue * canvas.height * 0.9
 
     if (currentBarHeights.value.length > i) {
       currentBarHeights.value[i] = lerp(
@@ -140,26 +146,27 @@ const draw = () => {
 
     const gradient = ctx.createLinearGradient(0, canvas.height, 0, canvas.height - barHeight)
     gradient.addColorStop(0, props.barColor)
-    gradient.addColorStop(1, props.barColor + '80')
+    gradient.addColorStop(1, props.barColor + '60')
 
     ctx.fillStyle = gradient
     ctx.shadowBlur = 10
     ctx.shadowColor = props.barColor
 
     const roundedBarHeight = Math.max(barHeight, 2)
-    roundRect(ctx, x, canvas.height - roundedBarHeight, barWidth - 2, roundedBarHeight, 4)
+    const barX = x + (canvas.width / props.barCount - barWidth) / 2
+    roundRect(ctx, barX, canvas.height - roundedBarHeight, barWidth, roundedBarHeight, 4)
     ctx.fill()
 
     if (peakValues.value[i] > 0) {
       ctx.fillStyle = props.peakColor
       ctx.shadowColor = props.peakColor
       ctx.shadowBlur = 8
-      roundRect(ctx, x, canvas.height - peakValues.value[i] - 6, barWidth - 2, 6, 3)
+      roundRect(ctx, barX, canvas.height - peakValues.value[i] - 6, barWidth, 6, 3)
       ctx.fill()
     }
 
     ctx.shadowBlur = 0
-    x += barWidth
+    x += canvas.width / props.barCount
   }
 
   animationFrameId.value = requestAnimationFrame(draw)
