@@ -34,13 +34,47 @@ const canvasRef = ref<HTMLCanvasElement | null>(null)
 const animationFrameId = ref<number>(0)
 const peakValues = ref<number[]>([])
 const peakVelocities = ref<number[]>([])
+const currentBarHeights = ref<number[]>([])
 
 const computedWidth = computed(() => props.width)
 const computedHeight = computed(() => props.height)
 
-const initPeaks = () => {
+const SMOOTHING_FACTOR = 0.12
+
+const initValues = () => {
   peakValues.value = new Array(props.barCount).fill(0)
   peakVelocities.value = new Array(props.barCount).fill(0)
+  currentBarHeights.value = new Array(props.barCount).fill(0)
+}
+
+const logMap = (value: number, start1: number, stop1: number, start2: number, stop2: number): number => {
+  const minVal = 0.0001
+  const logMin = Math.log(minVal)
+  const logMax = Math.log(stop1 - start1 + minVal)
+  const logValue = Math.log(Math.max(value - start1, 0) + minVal)
+  const scale = (logValue - logMin) / (logMax - logMin)
+  return start2 + scale * (stop2 - start2)
+}
+
+const logFrequencyIndex = (barIndex: number, totalBars: number, binCount: number): number => {
+  const logScale = logMap(barIndex, 0, totalBars, 0, binCount - 1)
+  return Math.floor(logScale)
+}
+
+const getAverageFrequency = (dataArray: Uint8Array, startIndex: number, endIndex: number): number => {
+  if (startIndex >= endIndex) return dataArray[Math.min(startIndex, dataArray.length - 1)] || 0
+  
+  let sum = 0
+  let count = 0
+  for (let i = startIndex; i < endIndex && i < dataArray.length; i++) {
+    sum += dataArray[i]
+    count++
+  }
+  return count > 0 ? sum / count : 0
+}
+
+const lerp = (current: number, target: number, t: number): number => {
+  return current + (target - current) * t
 }
 
 const draw = () => {
@@ -54,7 +88,7 @@ const draw = () => {
   }
 
   if (peakValues.value.length === 0) {
-    initPeaks()
+    initValues()
   }
 
   const ctx = canvas.getContext('2d')
@@ -70,16 +104,26 @@ const draw = () => {
   const barWidth = (canvas.width / props.barCount) * 2.5
   let x = 0
 
-  const sampleStep = Math.floor(bufferLength / props.barCount)
+  const gravity = 1.5
+  const peakDamping = 0.985
+  const peakThreshold = 0.5
 
   for (let i = 0; i < props.barCount; i++) {
-    const sampleIndex = i * sampleStep
-    const value = dataArray[sampleIndex]
-    const barHeight = (value / 255) * canvas.height * 0.8
+    const startIndex = logFrequencyIndex(i, props.barCount, bufferLength)
+    const endIndex = logFrequencyIndex(i + 1, props.barCount, bufferLength)
+    
+    const value = getAverageFrequency(dataArray, startIndex, endIndex)
+    const targetBarHeight = (value / 255) * canvas.height * 0.85
 
-    const gravity = 2
-    const peakDamping = 0.98
-    const peakThreshold = 0.5
+    if (currentBarHeights.value.length > i) {
+      currentBarHeights.value[i] = lerp(
+        currentBarHeights.value[i],
+        targetBarHeight,
+        SMOOTHING_FACTOR
+      )
+    }
+
+    const barHeight = currentBarHeights.value[i] || 0
 
     if (barHeight > peakValues.value[i]) {
       peakValues.value[i] = barHeight
@@ -152,17 +196,17 @@ const stopAnimation = () => {
 watch(() => props.analyser, (newAnalyser) => {
   stopAnimation()
   if (newAnalyser) {
-    initPeaks()
+    initValues()
     draw()
   }
 })
 
 watch(() => props.barCount, () => {
-  initPeaks()
+  initValues()
 })
 
 onMounted(() => {
-  initPeaks()
+  initValues()
   draw()
 })
 
