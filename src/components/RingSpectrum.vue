@@ -28,8 +28,46 @@ const props = withDefaults(defineProps<Props>(), {
 
 const canvasRef = ref<HTMLCanvasElement | null>(null)
 const animationFrameId = ref<number>(0)
+const currentBarHeights = ref<number[]>([])
 
 const computedSize = computed(() => props.size)
+
+const BAR_COUNT = 128
+const SMOOTHING_FACTOR = 0.12
+
+const initValues = () => {
+  currentBarHeights.value = new Array(BAR_COUNT).fill(0)
+}
+
+const logMap = (value: number, start1: number, stop1: number, start2: number, stop2: number): number => {
+  const minVal = 0.0001
+  const logMin = Math.log(minVal)
+  const logMax = Math.log(stop1 - start1 + minVal)
+  const logValue = Math.log(Math.max(value - start1, 0) + minVal)
+  const scale = (logValue - logMin) / (logMax - logMin)
+  return start2 + scale * (stop2 - start2)
+}
+
+const logFrequencyIndex = (barIndex: number, totalBars: number, binCount: number): number => {
+  const logScale = logMap(barIndex, 0, totalBars, 0, binCount - 1)
+  return Math.floor(logScale)
+}
+
+const getAverageFrequency = (dataArray: Uint8Array, startIndex: number, endIndex: number): number => {
+  if (startIndex >= endIndex) return dataArray[Math.min(startIndex, dataArray.length - 1)] || 0
+  
+  let sum = 0
+  let count = 0
+  for (let i = startIndex; i < endIndex && i < dataArray.length; i++) {
+    sum += dataArray[i]
+    count++
+  }
+  return count > 0 ? sum / count : 0
+}
+
+const lerp = (current: number, target: number, t: number): number => {
+  return current + (target - current) * t
+}
 
 const draw = () => {
   const canvas = canvasRef.value
@@ -39,6 +77,10 @@ const draw = () => {
   if (!canvas || !analyser || !audioContext) {
     animationFrameId.value = requestAnimationFrame(draw)
     return
+  }
+
+  if (currentBarHeights.value.length === 0) {
+    initValues()
   }
 
   const ctx = canvas.getContext('2d')
@@ -56,16 +98,25 @@ const draw = () => {
   const radius = Math.min(centerX, centerY) * 0.6
   const innerRadius = radius * 0.6
 
-  const barCount = 128
-  const sampleStep = Math.floor(bufferLength / barCount)
+  for (let i = 0; i < BAR_COUNT; i++) {
+    const startIndex = logFrequencyIndex(i, BAR_COUNT, bufferLength)
+    const endIndex = logFrequencyIndex(i + 1, BAR_COUNT, bufferLength)
+    
+    const value = getAverageFrequency(dataArray, startIndex, endIndex)
+    const targetBarHeight = (value / 255) * (radius - innerRadius) * 1.5
 
-  for (let i = 0; i < barCount; i++) {
-    const sampleIndex = i * sampleStep
-    const value = dataArray[sampleIndex]
-    const barHeight = (value / 255) * (radius - innerRadius) * 1.5
+    if (currentBarHeights.value.length > i) {
+      currentBarHeights.value[i] = lerp(
+        currentBarHeights.value[i],
+        targetBarHeight,
+        SMOOTHING_FACTOR
+      )
+    }
 
-    const angle = (i / barCount) * Math.PI * 2 - Math.PI / 2
-    const nextAngle = ((i + 1) / barCount) * Math.PI * 2 - Math.PI / 2
+    const barHeight = currentBarHeights.value[i] || 0
+
+    const angle = (i / BAR_COUNT) * Math.PI * 2 - Math.PI / 2
+    const nextAngle = ((i + 1) / BAR_COUNT) * Math.PI * 2 - Math.PI / 2
 
     const innerX1 = centerX + Math.cos(angle) * innerRadius
     const innerY1 = centerY + Math.sin(angle) * innerRadius
@@ -136,11 +187,13 @@ const stopAnimation = () => {
 watch(() => props.analyser, (newAnalyser) => {
   stopAnimation()
   if (newAnalyser) {
+    initValues()
     draw()
   }
 })
 
 onMounted(() => {
+  initValues()
   draw()
 })
 

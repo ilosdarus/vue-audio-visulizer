@@ -28,9 +28,33 @@ const props = withDefaults(defineProps<Props>(), {
 
 const canvasRef = ref<HTMLCanvasElement | null>(null)
 const animationFrameId = ref<number>(0)
+const smoothedData = ref<Float32Array | null>(null)
 
 const computedWidth = computed(() => props.width)
 const computedHeight = computed(() => props.height)
+
+const SMOOTHING_FACTOR = 0.15
+const DISPLAY_POINTS = 256
+
+const initSmoothedData = () => {
+  smoothedData.value = new Float32Array(DISPLAY_POINTS).fill(128)
+}
+
+const getAverageValue = (dataArray: Uint8Array, startIndex: number, endIndex: number): number => {
+  if (startIndex >= endIndex) return dataArray[Math.min(startIndex, dataArray.length - 1)] || 128
+  
+  let sum = 0
+  let count = 0
+  for (let i = startIndex; i < endIndex && i < dataArray.length; i++) {
+    sum += dataArray[i]
+    count++
+  }
+  return count > 0 ? sum / count : 128
+}
+
+const lerp = (current: number, target: number, t: number): number => {
+  return current + (target - current) * t
+}
 
 const draw = () => {
   const canvas = canvasRef.value
@@ -40,6 +64,10 @@ const draw = () => {
   if (!canvas || !analyser || !audioContext) {
     animationFrameId.value = requestAnimationFrame(draw)
     return
+  }
+
+  if (!smoothedData.value) {
+    initSmoothedData()
   }
 
   const ctx = canvas.getContext('2d')
@@ -52,6 +80,8 @@ const draw = () => {
   ctx.fillStyle = props.backgroundColor
   ctx.fillRect(0, 0, canvas.width, canvas.height)
 
+  const step = bufferLength / DISPLAY_POINTS
+
   ctx.lineWidth = 3
   ctx.strokeStyle = props.color
   ctx.shadowBlur = 15
@@ -59,11 +89,19 @@ const draw = () => {
 
   ctx.beginPath()
 
-  const sliceWidth = canvas.width * 1.0 / bufferLength
+  const sliceWidth = canvas.width * 1.0 / DISPLAY_POINTS
   let x = 0
 
-  for (let i = 0; i < bufferLength; i++) {
-    const v = dataArray[i] / 128.0
+  for (let i = 0; i < DISPLAY_POINTS; i++) {
+    const startIndex = Math.floor(i * step)
+    const endIndex = Math.floor((i + 1) * step)
+    const targetValue = getAverageValue(dataArray, startIndex, endIndex)
+    
+    if (smoothedData.value) {
+      smoothedData.value[i] = lerp(smoothedData.value[i], targetValue, SMOOTHING_FACTOR)
+    }
+
+    const v = (smoothedData.value?.[i] || 128) / 128.0
     const y = v * canvas.height / 2
 
     if (i === 0) {
@@ -91,11 +129,13 @@ const stopAnimation = () => {
 watch(() => props.analyser, (newAnalyser) => {
   stopAnimation()
   if (newAnalyser) {
+    initSmoothedData()
     draw()
   }
 })
 
 onMounted(() => {
+  initSmoothedData()
   draw()
 })
 
